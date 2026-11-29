@@ -75,9 +75,11 @@ struct SafariTabBar: View {
     private let tabHeight: CGFloat = 28
     private let spacing: CGFloat = 3
     private let minTabWidth: CGFloat = 100
-    /// Compact row (tabs don't fit at `minTabWidth`): other tabs are icons, the shown one keeps its name.
-    private let iconTabWidth: CGFloat = 36
-    private let compactTitleWidth: ClosedRange<CGFloat> = 120...220
+    /// Compact row (tabs don't fit at `minTabWidth`): other tabs are icons, the shown one keeps its name. An icon
+    /// tab shares out the room left (never narrower than this: the × on the left and the icon in the middle must
+    /// stay apart, one to close, the other to select).
+    private let minIconTabWidth: CGFloat = 64
+    private let compactTitleWidth: ClosedRange<CGFloat> = 140...220
     /// Where tabs are cut off by the row's ends, they fade out over this width.
     private let edgeFade: CGFloat = 18
     /// Room at both ends of the row for the glass edge and shadow.
@@ -143,9 +145,14 @@ struct SafariTabBar: View {
         var widths: [UUID: CGFloat] = [:]
         if compact {
             let icons = CGFloat(ids.filter { $0 != activeID }.count)
-            let room = floor(viewport - 2 * edgePadding - gaps - icons * iconTabWidth)
-            let wide = min(compactTitleWidth.upperBound, max(compactTitleWidth.lowerBound, room))
-            for id in ids { widths[id] = id == activeID ? wide : iconTabWidth }
+            let available = viewport - 2 * edgePadding - gaps
+            // The named tab is as wide as its name needs (within limits), and isn't squeezed to make room: when
+            // the icons are at their narrowest, the row scrolls instead.
+            let wide = activeID.map { id in compactWidth(for: store.items.first { $0.id == id }?.title ?? "") }
+                ?? compactTitleWidth.lowerBound
+            // Under `minTabWidth` either way (the row wouldn't be compact otherwise), so never wider than `wide`.
+            let icon = icons > 0 ? max(minIconTabWidth, floor((available - wide) / icons)) : minIconTabWidth
+            for id in ids { widths[id] = id == activeID ? wide : icon }
         } else {
             for id in ids { widths[id] = fitted }
         }
@@ -158,6 +165,14 @@ struct SafariTabBar: View {
         }
         return RowLayout(order: ids, frames: frames, total: ids.isEmpty ? 2 * edgePadding : x - spacing + edgePadding,
                          compact: compact)
+    }
+
+    /// A compact row's named tab: its name, the icon beside it, the left slot and its balance, the insets.
+    private func compactWidth(for title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+        let name = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        let chrome: CGFloat = 6 + 16 + 4 + 18 + 4 + 16 + 6 + 8 // insets, slot, icon + gap, balance, a little air
+        return min(compactTitleWidth.upperBound, max(compactTitleWidth.lowerBound, name + chrome))
     }
 
     private var tabRow: some View {
@@ -349,6 +364,7 @@ struct SafariTabBar: View {
                 // is laid out at the named width throughout (so it never re-truncates) and uncovered as it widens.
                 ZStack {
                     iconContent(item, hovered: hovered && !active)
+                        .frame(width: width) // not the (wider) name layer's width: the left slot would be cut off
                         .modifier(NameReveal(shown: active ? 1 : 0, isName: false))
                     titleContent(item, active: true, hovered: hovered && active, showsIcon: true)
                         .frame(width: max(titleWidth, width))
@@ -444,21 +460,19 @@ struct SafariTabBar: View {
         .padding(.horizontal, 6)
     }
 
-    /// A compact tab: just the document icon (× under the pointer, a dot when unsaved).
+    /// A compact tab: the document icon in the middle, and the same slot as a named tab on the left (× under the
+    /// pointer, a dot when unsaved), so closing and selecting are never the same spot.
     private func iconContent(_ item: TabBarStore.Item, hovered: Bool) -> some View {
-        ZStack {
-            if hovered {
-                CloseButton { store.actions.close(item.id) }
-            } else {
-                Image(systemName: "doc.text")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                    .opacity(0.55)
-                    .overlay(alignment: .topTrailing) {
-                        if item.edited { Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 4, y: -3) }
-                    }
-            }
+        HStack(spacing: 4) {
+            statusSlot(item, hovered: hovered)
+            Image(systemName: "doc.text")
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+                .opacity(0.55)
+                .frame(maxWidth: .infinity)
+            Color.clear.frame(width: 16, height: 16) // balances the left slot so the icon stays centered
         }
+        .padding(.horizontal, 6)
     }
 
     /// Unsaved: a blue dot. Pointer over the tab: × to close.
