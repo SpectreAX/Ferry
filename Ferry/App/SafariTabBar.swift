@@ -24,10 +24,30 @@ final class TabBarStore: ObservableObject {
     @Published private(set) var items: [Item] = []
     @Published var leadingInset: CGFloat = 78
     @Published var isKeyWindow = true
+    /// How far the tab row is scrolled when the tabs don't all fit (trackpad, wheel, or to show the shown tab).
+    @Published var scrollOffset: CGFloat = 0
+    /// Set by the bar from its layout; scrolling stays within 0…this.
+    var maxScrollOffset: CGFloat = 0
     var actions = Actions()
 
+    /// Scrolls the row; false when there's nothing to scroll (the event can go elsewhere).
+    @discardableResult
+    func scroll(by delta: CGFloat) -> Bool {
+        guard maxScrollOffset > 0 else { return false }
+        scrollOffset = min(max(0, scrollOffset + delta), maxScrollOffset)
+        return true
+    }
+
     func update(strip: TabStripModel, items: [Item]) {
-        if self.strip != strip { self.strip = strip }
+        if self.strip != strip {
+            // A plain switch (same tabs, same order) is one animated change: the capsule glides and, in a compact
+            // row, the two tabs resize with it on the same curve. Order changes have their own two-step animation.
+            if self.strip.tabs == strip.tabs, self.strip.activeID != strip.activeID {
+                withAnimation(.smooth(duration: 0.22)) { self.strip = strip }
+            } else {
+                self.strip = strip
+            }
+        }
         if self.items != items { self.items = items }
     }
 }
@@ -38,11 +58,13 @@ struct SafariTabBar: View {
     @ObservedObject var store: TabBarStore
     @State private var hoveredID: UUID?
 
-    /// A tab being dragged: where it started and how far the pointer has moved.
+    /// A tab being dragged: where it started in the row, its width, and how far the pointer has moved.
     private struct DragState: Equatable {
         let id: UUID
-        let startIndex: Int
+        let startX: CGFloat
+        let width: CGFloat
         var translation: CGFloat
+        var x: CGFloat { startX + translation }
     }
 
     @State private var drag: DragState?
@@ -53,6 +75,11 @@ struct SafariTabBar: View {
     private let tabHeight: CGFloat = 28
     private let spacing: CGFloat = 3
     private let minTabWidth: CGFloat = 100
+    /// Compact row (tabs don't fit at `minTabWidth`): other tabs are icons, the shown one keeps its name.
+    private let iconTabWidth: CGFloat = 36
+    private let compactTitleWidth: ClosedRange<CGFloat> = 120...220
+    /// Where tabs are cut off by the row's ends, they fade out over this width.
+    private let edgeFade: CGFloat = 18
     /// Room at both ends of the row for the glass edge and shadow.
     private let edgePadding: CGFloat = 4
 
@@ -93,32 +120,78 @@ struct SafariTabBar: View {
 
     // MARK: Tabs
 
+    /// A tab's place in the row: its leading x and width.
+    private struct Frame: Equatable {
+        var x: CGFloat
+        var width: CGFloat
+        var midX: CGFloat { x + width / 2 }
+    }
+
+    /// Every tab's frame for an order. Equal widths when they fit; otherwise compact (icons, the shown tab wide).
+    private struct RowLayout: Equatable {
+        var order: [UUID]
+        var frames: [UUID: Frame]
+        var total: CGFloat
+        var compact: Bool
+    }
+
+    private func layout(_ ids: [UUID], activeID: UUID?, viewport: CGFloat) -> RowLayout {
+        let count = CGFloat(ids.count)
+        let gaps = spacing * max(0, count - 1)
+        let fitted = floor((viewport - 2 * edgePadding - gaps) / max(1, count))
+        let compact = fitted < minTabWidth
+        var widths: [UUID: CGFloat] = [:]
+        if compact {
+            let icons = CGFloat(ids.filter { $0 != activeID }.count)
+            let room = floor(viewport - 2 * edgePadding - gaps - icons * iconTabWidth)
+            let wide = min(compactTitleWidth.upperBound, max(compactTitleWidth.lowerBound, room))
+            for id in ids { widths[id] = id == activeID ? wide : iconTabWidth }
+        } else {
+            for id in ids { widths[id] = fitted }
+        }
+        var frames: [UUID: Frame] = [:]
+        var x = edgePadding
+        for id in ids {
+            let width = widths[id] ?? fitted
+            frames[id] = Frame(x: x, width: width)
+            x += width + spacing
+        }
+        return RowLayout(order: ids, frames: frames, total: ids.isEmpty ? 2 * edgePadding : x - spacing + edgePadding,
+                         compact: compact)
+    }
+
     private var tabRow: some View {
         GeometryReader { geometry in
             // Leading space (inset), spacing before + (8), + (28), trailing margin (8): what's left shows the tabs.
             let viewport = max(0, geometry.size.width - store.leadingInset - 8 - 28 - 8)
-            let count = CGFloat(store.items.count)
-            let fitted = floor((viewport - 2 * edgePadding - spacing * (count - 1)) / count)
-            let width = max(minTabWidth, fitted)
+            let row = layout(visualIDs(viewport: viewport), activeID: store.strip.activeID, viewport: viewport)
+            let maxOffset = max(0, row.total - viewport)
+            let offset = min(max(0, store.scrollOffset), maxOffset)
             HStack(spacing: 8) {
                 Color.clear.frame(width: store.leadingInset - 8)
-                // One view tree whether or not the tabs fit. When they don't, the row is shifted just enough to
-                // keep the shown tab in view (no scroll view: its layout fought the explicitly placed tabs).
+                // One view tree whether or not the tabs fit. When they don't, the row scrolls (trackpad, wheel;
+                // see TabWindowController) and its cut-off ends fade out (an alpha mask: nothing drawn over the glass).
                 Group {
                     if viewport > 0 {
-                        strip(width: width)
-                            .offset(x: -scrollOffset(width: width, viewport: viewport))
+                        strip(row: row, viewport: viewport)
+                            .offset(x: -offset)
                             .animation(motion, value: store.strip.activeID)
-                            .animation(motion, value: settled)
                     }
                 }
                 .frame(width: viewport, height: TabWindowController.barHeight, alignment: .leading)
                 .clipped()
+                .mask { edgeMask(leading: offset > 0.5, trailing: offset < maxOffset - 0.5) }
                 PlusButton { store.actions.newTab() }
                     .padding(.trailing, 8)
             }
             .frame(height: TabWindowController.barHeight)
-            .onChange(of: scrollOffset(width: width, viewport: viewport)) { _, offset in scrolled = offset }
+            .onAppear { store.maxScrollOffset = maxOffset }
+            .onChange(of: maxOffset) { _, new in
+                store.maxScrollOffset = new
+                if store.scrollOffset > new { store.scrollOffset = new }
+            }
+            .onChange(of: store.strip.activeID) { _, _ in revealShownTab(viewport: viewport) }
+            .onChange(of: row.order) { _, _ in revealShownTab(viewport: viewport) }
         }
         .onChange(of: store.items.map(\.id)) { _, ids in
             // Added, closed or moved: what was under the pointer may be gone or elsewhere.
@@ -127,153 +200,175 @@ struct SafariTabBar: View {
         }
         .onDisappear {
             settled = nil
-            scrolled = 0
             drag = nil
             hoveredID = nil
+            store.scrollOffset = 0
         }
     }
 
-    /// How far the row is shifted: the last shift, moved only as much as it takes to show the shown tab whole,
-    /// and never past either end.
-    private func scrollOffset(width: CGFloat, viewport: CGFloat) -> CGFloat {
-        let order = visualOrder(width: width)
-        let ids = order.map(\.id)
-        let count = ids.count
-        let total = 2 * edgePadding + CGFloat(count) * width + CGFloat(max(0, count - 1)) * spacing
-        let maxOffset = max(0, total - viewport)
-        guard maxOffset > 0 else { return 0 }
-        var offset = min(scrolled, maxOffset)
-        if let settled, settled.order != ids { return offset } // wait for the second update before scrolling to a new tab
-        if let id = store.strip.activeID, let index = order.firstIndex(where: { $0.id == id }) {
-            let start = CGFloat(index) * (width + spacing) // includes the leading edge padding's room
-            let end = start + width + 2 * edgePadding
-            if start < offset { offset = start }
-            if end > offset + viewport { offset = end - viewport }
+    private func edgeMask(leading: Bool, trailing: Bool) -> some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: leading ? edgeFade : 0)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: trailing ? edgeFade : 0)
         }
-        return min(max(0, offset), maxOffset)
     }
 
-    /// The order, active tab, and width the tabs and the selection capsule last settled on (see `strip`).
+    /// Scrolls just enough to show the shown tab whole (after this update's layout, so a new tab is there).
+    private func revealShownTab(viewport: CGFloat) {
+        DispatchQueue.main.async {
+            let row = layout(store.items.map(\.id), activeID: store.strip.activeID, viewport: viewport)
+            guard drag == nil, let id = store.strip.activeID, let frame = row.frames[id] else { return }
+            let maxOffset = max(0, row.total - viewport)
+            var offset = min(max(0, store.scrollOffset), maxOffset)
+            if frame.x - edgePadding - edgeFade < offset { offset = frame.x - edgePadding - edgeFade }
+            if frame.x + frame.width + edgePadding + edgeFade > offset + viewport {
+                offset = frame.x + frame.width + edgePadding + edgeFade - viewport
+            }
+            offset = min(max(0, offset), maxOffset)
+            if abs(offset - store.scrollOffset) > 0.5 { withAnimation(motion) { store.scrollOffset = offset } }
+        }
+    }
+
+    /// The order, shown tab and frames the tabs and the selection capsule last settled on (see `strip`).
     private struct Settled: Equatable {
-        var order: [UUID]
+        var layout: RowLayout
         var activeID: UUID?
-        var width: CGFloat
     }
 
     @State private var settled: Settled?
-    /// The row's last shift when the tabs don't all fit (see `scrollOffset`).
-    @State private var scrolled: CGFloat = 0
     private let motion = Animation.smooth(duration: 0.22)
 
     /// The tabs at explicit positions over one persistent selection surface (a single Liquid Glass capsule on
     /// macOS 26+). The capsule is never re-created, so glass never fades in or out and there is never a second one.
-    /// - A switch (same tabs, same order): only the capsule moves, gliding from tab to tab.
+    /// - A switch (same tabs, same order): the capsule glides; in a compact row the two tabs resize with it.
     /// - Tabs added, closed or reordered: for one update everything stays where it was (a closed tab is already
     ///   gone; a new one starts hidden at its slot), then tabs and capsule move together in one transaction, on one
-    ///   curve, so they can't drift apart. When a brand-new tab is added and shown, the capsule glides from the
-    ///   previously active tab while staying opaque.
+    ///   curve. When a new tab is added and shown, the capsule glides there from the previously shown tab.
+    /// - Dragging: the dragged tab is a solid capsule above the others; the glass capsule waits under it.
     /// - Resizing the window: nothing animates.
-    private func strip(width: CGFloat) -> some View {
-        let order = visualOrder(width: width)
-        let ids = order.map(\.id)
-        let step = width + spacing
-        let total = 2 * edgePadding + CGFloat(order.count) * width + CGFloat(max(0, order.count - 1)) * spacing
+    private func strip(row: RowLayout, viewport: CGFloat) -> some View {
         let activeID = store.strip.activeID
-        let holding = settled.map { $0.order != ids } ?? false // first update of an order change
+        let items = Dictionary(uniqueKeysWithValues: store.items.map { ($0.id, $0) })
+        let holding = settled.map { $0.layout.order != row.order } ?? false // first update of an order change
 
-        /// A tab's place this update: its old slot while holding (if it had one), else its new slot.
-        func slot(_ id: UUID, _ index: Int) -> (x: CGFloat, width: CGFloat) {
-            if holding, let settled, let old = settled.order.firstIndex(of: id) {
-                return (edgePadding + CGFloat(old) * (settled.width + spacing), settled.width)
-            }
-            return (edgePadding + CGFloat(index) * step, width)
+        /// A tab's frame this update: its old one while holding (if it had one), else its new one.
+        func frame(_ id: UUID) -> Frame {
+            if holding, let old = settled?.layout.frames[id] { return old }
+            return row.frames[id] ?? Frame(x: 0, width: 0)
         }
-        func dragX(_ drag: DragState) -> CGFloat { edgePadding + CGFloat(drag.startIndex) * step + drag.translation }
 
-        let activeIndex = activeID.flatMap { ids.firstIndex(of: $0) }
-        let capsule: (x: CGFloat, width: CGFloat)? = activeIndex.map { index in
-            if let drag, drag.id == activeID { return (dragX(drag), width) } // under the pointer
-            if holding, let settled, let activeID, !settled.order.contains(activeID),
-               let prevID = settled.activeID, let prevOld = settled.order.firstIndex(of: prevID) {
-                return (edgePadding + CGFloat(prevOld) * (settled.width + spacing), settled.width)
+        let capsule: Frame? = activeID.flatMap { id -> Frame? in
+            guard row.frames[id] != nil else { return nil }
+            if let drag, drag.id == id { return Frame(x: drag.x, width: drag.width) } // under the solid one
+            if holding, let settled, settled.layout.frames[id] == nil,
+               let previous = settled.activeID, let from = settled.layout.frames[previous] {
+                return from // a new tab: glide from the previously shown one
             }
-            return slot(ids[index], index)
+            return frame(id)
         }
-        let capsuleGlides = !holding && drag?.id != activeID
+        let capsuleGlides = !holding && drag == nil
+        let titleWidth = activeID.flatMap { row.frames[$0]?.width } ?? 0 // a compact row's one named tab
         return ZStack(alignment: .leading) {
             if let capsule {
                 SelectionSurface(isKeyWindow: store.isKeyWindow)
                     .frame(width: capsule.width, height: tabHeight)
                     .offset(x: capsule.x)
+                    .opacity(drag?.id == activeID && drag != nil ? 0 : 1)
                     .transaction { if !capsuleGlides { $0.animation = nil } }
                     .animation(motion, value: activeID) // a plain switch
                     .allowsHitTesting(false)
             }
-            ForEach(Array(order.enumerated()), id: \.element.id) { index, item in
-                let dragged = drag?.id == item.id
-                let place = slot(item.id, index)
-                let x = dragged ? dragX(drag!) : place.x
-                let isNewHolding = holding && !(settled?.order.contains(item.id) ?? true)
-                tab(item, index: index, width: place.width, divider: drag == nil && !holding && showsDivider(after: index, in: order))
-                    .opacity(isNewHolding ? 0 : 1)
-                    .position(x: x + place.width / 2, y: TabWindowController.barHeight / 2)
-                    .zIndex(dragged ? 1 : 0)
-                    .transaction { if dragged || holding { $0.animation = nil } } // under the pointer; or holding still
-                    .transition(.identity)
+            ForEach(Array(row.order.enumerated()), id: \.element) { index, id in
+                if let item = items[id] {
+                    let dragged = drag?.id == id
+                    let place = dragged ? Frame(x: drag!.x, width: drag!.width) : frame(id)
+                    let isNewHolding = holding && settled?.layout.frames[id] == nil
+                    tab(item, width: place.width, titleWidth: titleWidth, compact: row.compact, dragged: dragged,
+                        viewport: viewport,
+                        divider: !row.compact && drag == nil && !holding && showsDivider(after: index, in: row.order))
+                        .opacity(isNewHolding ? 0 : 1)
+                        .position(x: place.x + place.width / 2, y: TabWindowController.barHeight / 2)
+                        .zIndex(dragged ? 1 : 0)
+                        .transaction { if dragged || holding { $0.animation = nil } } // under the pointer; or holding
+                        .transition(.identity)
+                }
             }
         }
-        .frame(width: total, height: TabWindowController.barHeight, alignment: .leading)
-        .onAppear { settled = Settled(order: ids, activeID: activeID, width: width) }
-        .onChange(of: Settled(order: ids, activeID: activeID, width: width)) { old, new in
-            if old.order != new.order {
+        .frame(width: row.total, height: TabWindowController.barHeight, alignment: .leading)
+        .onAppear { settled = Settled(layout: row, activeID: activeID) }
+        .onChange(of: Settled(layout: row, activeID: activeID)) { old, new in
+            if old.layout.order != new.layout.order {
                 withAnimation(motion) { settled = new } // second update: tabs and capsule move together
             } else {
-                settled = new // resizing or plain switch: no extra order animation
+                settled = new // resizing or a plain switch: no extra animation
             }
         }
     }
 
     /// The order to draw: while dragging, the dragged tab already sits where it would land, so its neighbours
     /// slide aside as it crosses their middle.
-    private func visualOrder(width: CGFloat) -> [TabBarStore.Item] {
-        var items = store.items
-        guard let drag, items.indices.contains(drag.startIndex), items[drag.startIndex].id == drag.id else { return items }
-        let target = dropIndex(for: drag, width: width)
-        let item = items.remove(at: drag.startIndex)
-        items.insert(item, at: target)
-        return items
+    private func visualIDs(viewport: CGFloat) -> [UUID] {
+        var ids = store.items.map(\.id)
+        guard let drag, let from = ids.firstIndex(of: drag.id) else { return ids }
+        ids.remove(at: from)
+        ids.insert(drag.id, at: dropIndex(for: drag, viewport: viewport))
+        return ids
     }
 
-    private func dropIndex(for drag: DragState, width: CGFloat) -> Int {
-        let steps = Int((drag.translation / (width + spacing)).rounded())
-        return max(0, min(store.items.count - 1, drag.startIndex + steps))
+    /// Where the dragged tab would land: the slot it's closest to. (Not "after every tab whose middle it has
+    /// passed": in a compact row the dragged tab is far wider than the icons, so its middle could never pass the
+    /// first ones and they'd stay hidden under it.) With equal widths it's the same: a tab gives way at half-way.
+    private func dropIndex(for drag: DragState, viewport: CGFloat) -> Int {
+        let others = store.items.map(\.id).filter { $0 != drag.id }
+        var best = 0, bestDistance = CGFloat.infinity
+        for index in 0...others.count {
+            var ids = others
+            ids.insert(drag.id, at: index)
+            let x = layout(ids, activeID: drag.id, viewport: viewport).frames[drag.id]?.x ?? 0
+            if abs(x - drag.x) < bestDistance { (best, bestDistance) = (index, abs(x - drag.x)) }
+        }
+        return best
     }
 
-    private func showsDivider(after index: Int, in order: [TabBarStore.Item]) -> Bool {
+    private func showsDivider(after index: Int, in order: [UUID]) -> Bool {
         guard index < order.count - 1 else { return false }
-        return ![order[index].id, order[index + 1].id].contains { $0 == store.strip.activeID || $0 == hoveredID }
+        return ![order[index], order[index + 1]].contains { $0 == store.strip.activeID || $0 == hoveredID }
     }
 
-    private func tab(_ item: TabBarStore.Item, index: Int, width: CGFloat, divider: Bool) -> some View {
+    private func tab(_ item: TabBarStore.Item, width: CGFloat, titleWidth: CGFloat, compact: Bool, dragged: Bool,
+                     viewport: CGFloat, divider: Bool) -> some View {
         let active = item.id == store.strip.activeID
         let hovered = item.id == hoveredID && drag == nil
-        return HStack(spacing: 4) {
-            statusSlot(item, hovered: hovered)
-            // One weight and one style for every tab, told apart by opacity: changing the weight or switching
-            // between .primary and .secondary cross-fades two copies of the label (the new one starting near its
-            // destination while the row still moves); opacity interpolates with the movement.
-            Text(item.title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
-                .opacity(active ? 1 : 0.55)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity)
-            Color.clear.frame(width: 16, height: 16) // balances the left slot so the title stays centered
+        return Group {
+            if compact {
+                // Both always there, cross-fading while the tab resizes: swapping one for the other would insert
+                // views, and an inserted view appears at its final place instead of moving with the tab. The name
+                // is laid out at the named width throughout (so it never re-truncates) and uncovered as it widens.
+                ZStack {
+                    iconContent(item, hovered: hovered && !active)
+                        .modifier(NameReveal(shown: active ? 1 : 0, isName: false))
+                    titleContent(item, active: true, hovered: hovered && active, showsIcon: true)
+                        .frame(width: max(titleWidth, width))
+                        .modifier(NameReveal(shown: active ? 1 : 0, isName: true))
+                        .allowsHitTesting(active)
+                }
+                .frame(width: width, height: tabHeight)
+                .clipped()
+            } else {
+                titleContent(item, active: active, hovered: hovered, showsIcon: false)
+            }
         }
-        .padding(.horizontal, 6)
         .frame(width: width, height: tabHeight)
-        .background { HoverSurface(visible: hovered && !active) }
+        .background {
+            if dragged {
+                SolidSurface()
+            } else {
+                HoverSurface(visible: hovered && !active)
+            }
+        }
         .overlay(alignment: .trailing) {
             if divider {
                 Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1, height: 14).offset(x: spacing / 2 + 0.5)
@@ -287,27 +382,26 @@ struct SafariTabBar: View {
         .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
             .updating($gestureActive) { _, active, _ in active = true }
             .onChanged { value in
+                // Where the tab sits once it's the shown one (in a compact row it widens to show its name).
+                let base = layout(store.items.map(\.id), activeID: item.id, viewport: viewport)
+                guard let start = base.frames[item.id] else { return }
                 if drag?.id != item.id {
                     // As in Safari, dragging a tab also shows it (a click that moved a little still selects).
                     if store.strip.activeID != item.id { store.actions.select(item.id) }
-                    guard let start = store.items.firstIndex(where: { $0.id == item.id }) else { return }
-                    drag = DragState(id: item.id, startIndex: start, translation: 0)
+                    drag = DragState(id: item.id, startX: start.x, width: start.width, translation: 0)
                 }
-                // Kept within the row, from the first slot to the last (as in Safari): past the ends the capsule would
-                // be cut off by the row's edge and then have to travel back on release.
-                guard let start = drag?.startIndex else { return }
-                let step = width + spacing
-                let lowest = -CGFloat(start) * step, highest = CGFloat(store.items.count - 1 - start) * step
+                // Kept within the row, from the first slot to the last (as in Safari).
+                let lowest = edgePadding - start.x, highest = base.total - edgePadding - start.width - start.x
                 drag?.translation = min(max(value.translation.width, lowest), highest)
             }
             .onEnded { _ in
                 guard let finished = drag else { return }
-                let target = dropIndex(for: finished, width: width)
+                let target = dropIndex(for: finished, viewport: viewport)
+                let from = store.items.firstIndex { $0.id == finished.id }
                 // The order and the end of the drag change together: the tab glides from the pointer into its
-                // slot, the others are already in place. No jump back first.
-                // An ease-out, not a spring: a spring keeps the pointer's last velocity and overshoots the slot.
+                // slot, the others are already in place. An ease-out: a spring would overshoot the slot.
                 withAnimation(.easeOut(duration: 0.18)) {
-                    if target != finished.startIndex { store.actions.move(finished.id, to: target) }
+                    if target != from { store.actions.move(finished.id, to: target) }
                     drag = nil
                 }
             })
@@ -328,6 +422,45 @@ struct SafariTabBar: View {
         .help(item.fileURL?.path ?? item.title)
     }
 
+    /// A tab with its name: status slot (unsaved dot, × on hover), name centered, and in a compact row an icon.
+    private func titleContent(_ item: TabBarStore.Item, active: Bool, hovered: Bool, showsIcon: Bool) -> some View {
+        HStack(spacing: 4) {
+            statusSlot(item, hovered: hovered)
+            // One weight and one style for every tab, told apart by opacity: changing the weight or switching
+            // between .primary and .secondary cross-fades two copies of the label (the new one starting near its
+            // destination while the row still moves); opacity interpolates with the movement.
+            HStack(spacing: 5) {
+                if showsIcon { Image(systemName: "doc.text").font(.system(size: 12)) }
+                Text(item.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .foregroundStyle(.primary)
+            .opacity(active ? 1 : 0.55)
+            .frame(maxWidth: .infinity)
+            Color.clear.frame(width: 16, height: 16) // balances the left slot so the title stays centered
+        }
+        .padding(.horizontal, 6)
+    }
+
+    /// A compact tab: just the document icon (× under the pointer, a dot when unsaved).
+    private func iconContent(_ item: TabBarStore.Item, hovered: Bool) -> some View {
+        ZStack {
+            if hovered {
+                CloseButton { store.actions.close(item.id) }
+            } else {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                    .opacity(0.55)
+                    .overlay(alignment: .topTrailing) {
+                        if item.edited { Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 4, y: -3) }
+                    }
+            }
+        }
+    }
+
     /// Unsaved: a blue dot. Pointer over the tab: × to close.
     @ViewBuilder private func statusSlot(_ item: TabBarStore.Item, hovered: Bool) -> some View {
         ZStack {
@@ -345,15 +478,20 @@ private struct CloseButton: View {
     let action: () -> Void
     @State private var hovered = false
 
+    // A tap, not a Button: a button keeps the mouse until it's released, so a tab grabbed by its × (most of a
+    // compact tab, under the pointer) couldn't be dragged. A tap gives way to the tab's drag once the pointer moves.
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered ? 0.1 : 0)))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .help("Close Tab")
+        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            .frame(width: 16, height: 16)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered ? 0.1 : 0)))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .onHover { hovered = $0 }
+            .help("Close Tab")
+            .accessibilityElement()
+            .accessibilityLabel("Close Tab")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
     }
 }
 
@@ -397,6 +535,32 @@ private struct SelectionSurface: View {
                 .shadow(color: .black.opacity(colorScheme == .light ? 0.12 : 0), radius: 2, y: 0.5)
                 .overlay(shape.strokeBorder(Color.primary.opacity(colorScheme == .light ? 0.08 : 0.1), lineWidth: 0.5))
         }
+    }
+}
+
+/// A compact tab's icon and name, one after the other rather than over each other: the outgoing one is gone by
+/// mid-way, the incoming one appears after. Driven by the tab's own transaction, so it keeps the movement's curve.
+private struct NameReveal: ViewModifier, Animatable {
+    var shown: CGFloat // 0: the icon, 1: the name
+    let isName: Bool
+    var animatableData: CGFloat {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let opacity = isName ? (shown - 0.45) / 0.55 : (0.45 - shown) / 0.45
+        content.opacity(min(1, max(0, opacity)))
+    }
+}
+
+/// Under a tab being dragged: an opaque capsule (no glass), lifted above the others and covering them.
+private struct SolidSurface: View {
+    var body: some View {
+        Capsule()
+            .fill(Color(nsColor: .controlBackgroundColor))
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
     }
 }
 

@@ -72,6 +72,7 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
         placeWindow(window)
         bar.actions = .init(controller: self)
         updateBarInset()
+        watchScrollWheel()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -310,7 +311,28 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
         bar.leadingInset = fullScreenWithoutButtons ? 10 : (buttons?.frame.maxX ?? 70) + 14
     }
 
+    // MARK: Scrolling the tabs
+
+    private var scrollMonitor: Any?
+
+    /// Trackpad and wheel over the tab row scroll it when the tabs don't all fit (SwiftUI's own scroll view
+    /// can't hold the explicitly placed tabs). Anywhere else, or with nothing to scroll, events pass on.
+    private func watchScrollWheel() {
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, self.strip.showsTabBar else { return event }
+            let point = event.locationInWindow
+            guard point.y >= window.frame.height - Self.barHeight, point.x >= self.bar.leadingInset,
+                  point.x <= window.frame.width - 44 else { return event }
+            let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+            var delta = abs(dx) > abs(dy) ? dx : dy
+            if !event.hasPreciseScrollingDeltas { delta *= 10 } // a mouse wheel's lines
+            return self.bar.scroll(by: -delta) ? nil : event
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
         DispatchQueue.main.async { Self.open.removeAll { $0 === self } }
     }
 
