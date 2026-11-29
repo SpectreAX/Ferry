@@ -32,7 +32,10 @@ final class FerryDocument: NSDocument {
     override func makeWindowControllers() {
         let controller = (Self.opensInNewWindow ? nil : TabWindowController.frontmost) ?? TabWindowController()
         Self.opensInNewWindow = false
+        // A file opened into a window holding only an untouched blank document takes its place (as in TextEdit).
+        let blank = fileURL == nil ? nil : controller.replaceableBlankDocument
         controller.addTab(for: self)
+        blank?.close()
         RecentDocuments.shared.refresh()
     }
 

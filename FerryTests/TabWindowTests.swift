@@ -148,4 +148,19 @@ final class TabWindowTests: XCTestCase {
         XCTAssertFalse(controller.window!.isVisible)
         XCTAssertTrue(TabWindowController.frontmost === controller, "files opened one after another join it")
     }
+
+    func testOnlyAnUntouchedBlankTabIsReplacedByAnOpenedFile() throws {
+        let blank = FerryDocument()
+        addTeardownBlock { if blank.tabWindowController != nil { blank.close() } }
+        let controller = window(blank)
+        XCTAssertTrue(controller.replaceableBlankDocument === blank)
+        blank.model.markdown = "typed"
+        XCTAssertNil(controller.replaceableBlankDocument, "it has text")
+        blank.model.markdown = ""
+        blank.updateChangeCount(.changeDone)
+        XCTAssertNil(controller.replaceableBlankDocument, "it was edited")
+        blank.updateChangeCount(.changeCleared)
+        controller.addTab(for: try document("Saved.md", "x"))
+        XCTAssertNil(controller.replaceableBlankDocument, "two tabs")
+    }
 }

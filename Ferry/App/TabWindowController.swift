@@ -48,7 +48,9 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
         let window = TabWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
-        window.titlebarAppearsTransparent = true
+        // A real title bar: the tab bar is its content (a top accessory), so the system draws the title bar's
+        // material and, on macOS 26+, the scroll edge effect for text scrolling under it.
+        window.titlebarAppearsTransparent = false
         window.titleVisibility = .hidden
         window.tabbingMode = .disallowed
         window.isMovableByWindowBackground = false
@@ -75,19 +77,21 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     private func buildContent(in window: NSWindow) {
-        let root = NSView()
+        // The bar is the title bar (a top accessory); the editor fills the window and scrolls under it, inset by
+        // AppKit so the first lines and the scroller start below the bar.
         let barHost = NSHostingView(rootView: SafariTabBar(store: bar))
-        barHost.safeAreaRegions = [] // it *is* the title bar: no inset for it
-        for view in [barHost, editorContainer] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(view)
-        }
+        barHost.safeAreaRegions = []
+        barHost.frame = NSRect(x: 0, y: 0, width: 760, height: Self.barHeight)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = barHost
+        accessory.layoutAttribute = .top
+        if #available(macOS 26.1, *) { accessory.preferredScrollEdgeEffectStyle = .soft } // the system's fade, no drawn line
+        window.addTitlebarAccessoryViewController(accessory)
+        let root = NSView()
+        editorContainer.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(editorContainer)
         NSLayoutConstraint.activate([
-            barHost.topAnchor.constraint(equalTo: root.topAnchor),
-            barHost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            barHost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            barHost.heightAnchor.constraint(equalToConstant: Self.barHeight),
-            editorContainer.topAnchor.constraint(equalTo: barHost.bottomAnchor),
+            editorContainer.topAnchor.constraint(equalTo: root.topAnchor),
             editorContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             editorContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             editorContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -131,6 +135,13 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
 
     private func contentView(for document: FerryDocument) -> ContentView {
         ContentView(document: document.model, fileURL: document.fileURL, owner: document)
+    }
+
+    /// The window's only tab, if it's an untitled document nobody has typed in.
+    var replaceableBlankDocument: FerryDocument? {
+        guard strip.tabs.count == 1, let document = activeSession?.document, document.fileURL == nil,
+              !document.isDocumentEdited, document.model.markdown.isEmpty else { return nil }
+        return document
     }
 
     func show(_ document: FerryDocument) {
@@ -291,12 +302,12 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
         })
     }
 
-    /// Room for the window buttons; none in full screen, where they're hidden.
+    /// Room for the window buttons; none only in full screen when they are hidden.
     private func updateBarInset() {
         guard let window else { return }
-        let fullScreen = window.styleMask.contains(.fullScreen)
-        let buttons = window.standardWindowButton(.zoomButton)?.frame.maxX ?? 70
-        bar.leadingInset = fullScreen ? 10 : buttons + 14
+        let buttons = window.standardWindowButton(.zoomButton)
+        let fullScreenWithoutButtons = window.styleMask.contains(.fullScreen) && (buttons?.isHidden ?? true)
+        bar.leadingInset = fullScreenWithoutButtons ? 10 : (buttons?.frame.maxX ?? 70) + 14
     }
 
     func windowWillClose(_ notification: Notification) {

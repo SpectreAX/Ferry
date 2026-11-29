@@ -98,8 +98,8 @@ struct FerryApp: App {
     }
 }
 
-/// Starts the document side: no system window tabs (Ferry draws its own), a blank document at launch and when the
-/// Dock icon is clicked with no windows, and files from Finder or the Dock opened as tabs.
+/// Starts the document side: no system window tabs (Ferry draws its own), and a blank document at launch and when
+/// the Dock icon is clicked with no windows.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Unit tests run inside the app: no windows of its own then.
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -108,28 +108,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
-    /// Files arrived to open (Finder, Dock): no blank document then, even while they are still being read.
-    private var openedURLsAtLaunch = false
-
+    /// Files opened from Finder or the Dock go straight to AppKit's document controller (SwiftUI doesn't forward
+    /// them to this delegate): it reads them before this runs, and `TabWindowController.frontmost` puts them all in
+    /// one window. Only a launch with nothing to open gets a blank document.
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isTesting else { return }
         DispatchQueue.main.async {
-            guard !self.openedURLsAtLaunch, NSDocumentController.shared.documents.isEmpty else { return }
-            NSDocumentController.shared.newDocument(nil)
-        }
-    }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        openedURLsAtLaunch = true
-        // macOS doesn't keep Finder's selection order: open them by name, as Finder lists them.
-        Self.openInOrder(urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }[...])
-    }
-
-    /// One after another, so several files from Finder land in one window, in a predictable order.
-    private static func openInOrder(_ urls: ArraySlice<URL>) {
-        guard let url = urls.first else { return }
-        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in
-            openInOrder(urls.dropFirst())
+            if NSDocumentController.shared.documents.isEmpty { NSDocumentController.shared.newDocument(nil) }
         }
     }
 

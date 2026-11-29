@@ -151,7 +151,7 @@ final class OnePasteControllerTests: XCTestCase {
 
     func testRepeatedPasteWorksAgain() {
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.pastes == 3 && controller.phase == .armed })
         XCTAssertEqual(controller.decide(commandV), .swallow)
         XCTAssertTrue(waitUntil { env.pastes == 6 && controller.phase == .armed })
@@ -160,7 +160,7 @@ final class OnePasteControllerTests: XCTestCase {
 
     func testSingleImage() {
         arm(payload(images: 1))
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.pastes == 2 && controller.phase == .armed })
         XCTAssertEqual(env.target.receivedFiles, [[images[0]]])
     }
@@ -169,7 +169,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.target.longTextBecomesAttachment = true
         let payload = payload(text: String(repeating: "long text ", count: 60))
         arm(payload)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.pastes == 3 && controller.phase == .armed })
         XCTAssertEqual(env.target.receivedTexts, [payload.text], "complete text delivered")
     }
@@ -177,7 +177,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testWaitsForTheRealTextNotAChipReRender() {
         env.target.textArrivesAfterChipReRender = true
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .armed && env.pastes == 3 })
         XCTAssertGreaterThan(env.target.chars, 0, "confirmed only once the text was really there")
     }
@@ -187,7 +187,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testSlowTargetReadsDelayButDoNotBlockThePaste() {
         env.snapshotDelay = 0.3
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(env.pastes, 0, "⌘V waits for the before-snapshot")
         XCTAssertTrue(waitUntil(5) { env.pastes == 3 && controller.phase == .armed })
@@ -198,7 +198,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testInterruptionWhileReadingTheTargetPastesNothing() {
         env.snapshotDelay = 0.3
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesOffered })
         env.interrupt?("mouse click")
         controller.send(.interrupted("mouse click"))
@@ -213,7 +213,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testAppThatKeepsOnlyTheFirstFileStillGetsEveryImage() {
         env.target.keepsOnlyFirstFile = true
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.pastes == 3 && controller.phase == .armed })
         XCTAssertEqual(env.target.images, 2)
         XCTAssertEqual(env.target.receivedTexts.count, 1)
@@ -236,7 +236,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.hangsWhen = { [unowned self] in self.controller.phase == .textOffered }
         let payload = payload()
         arm(payload)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
         XCTAssertEqual(env.target.images, 2, "both images went in")
         XCTAssertEqual(env.pastes, 2, "no text paste without a reference")
@@ -246,7 +246,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testEscCancelsWithoutReachingTheApp() {
         env.target.showsImages = false
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         XCTAssertEqual(controller.decide(.init(isCommandV: false, isAutorepeat: false, isEscape: true)), .swallow)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
@@ -255,11 +255,11 @@ final class OnePasteControllerTests: XCTestCase {
     func testLateBeforeSnapshotFromAnInterruptedSessionIsIgnored() {
         env.holdsSnapshots = true
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.heldSnapshots.count == 1 })
         controller.send(.interrupted("Esc")) // before image 1: back to armed
         XCTAssertEqual(controller.phase, .armed)
-        controller.decide(commandV) // a new session, same phase, while the first answer is still on its way
+        _ = controller.decide(commandV) // a new session, same phase, while the first answer is still on its way
         XCTAssertTrue(waitUntil { env.heldSnapshots.count == 2 })
         env.holdsSnapshots = false
         let answers = env.heldSnapshots
@@ -299,7 +299,7 @@ final class OnePasteControllerTests: XCTestCase {
         XCTAssertTrue(env.interceptionActive)
         env.pasteboard.clearContents()
         env.pasteboard.setString("copied elsewhere", forType: .string)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
         XCTAssertFalse(env.interceptionActive, "idle: keystrokes no longer pass through Ferry")
         arm(payload())
@@ -331,7 +331,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.target.subrole = "AXSearchField"
         arm(payload())
         inTerminal()
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { env.pastes == 1 && controller.phase == .armed && env.target.receivedTexts == ["FALLBACK"] })
     }
 
@@ -340,7 +340,7 @@ final class OnePasteControllerTests: XCTestCase {
         arm(payload())
         inTerminal()
         controller.terminalSettleDelay = 0.4
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         XCTAssertEqual(controller.decide(.init(isCommandV: false, isAutorepeat: false, isEscape: true)), .swallow)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
@@ -380,7 +380,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testExternalChangeMidSessionStopsWithoutTouchingIt() {
         env.target.showsImages = false // stays waiting for confirmation
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         env.pasteboard.clearContents()
         env.pasteboard.setString("copied elsewhere", forType: .string)
@@ -394,7 +394,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testAppIgnoresThePaste() {
         env.target.readsPastes = false
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { !env.notices.isEmpty })
         XCTAssertEqual(controller.phase, .armed, "nothing was pasted, so ⌘V can be tried again")
         XCTAssertEqual(env.pastes, 1)
@@ -405,7 +405,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.target.showsImages = false
         let payload = payload()
         arm(payload)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
         XCTAssertEqual(env.pastes, 1, "text is not pasted without proof the images landed")
         XCTAssertEqual(env.pasteboard.string(forType: .string), payload.text)
@@ -417,7 +417,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.target.showsText = false
         let payload = payload()
         arm(payload)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .idle })
         XCTAssertEqual(env.pastes, 3, "two images + the text")
         XCTAssertEqual(env.target.receivedTexts.count, 1, "never pasted twice")
@@ -430,7 +430,7 @@ final class OnePasteControllerTests: XCTestCase {
         env.target.showsImages = false
         let payload = payload()
         arm(payload)
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         env.interrupt?("mouse click")
         XCTAssertEqual(controller.phase, .idle)
@@ -442,7 +442,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testKeysDuringSession() {
         env.target.showsImages = false
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         XCTAssertEqual(controller.decide(commandV), .swallow, "an extra ⌘V must not paste a second time")
         XCTAssertEqual(controller.phase, .imagesRequested)
@@ -453,7 +453,7 @@ final class OnePasteControllerTests: XCTestCase {
     func testSwitchingAppsInterrupts() {
         env.target.showsImages = false
         arm(payload())
-        controller.decide(commandV)
+        _ = controller.decide(commandV)
         XCTAssertTrue(waitUntil { controller.phase == .imagesRequested })
         controller.frontmostChanged(bundleID: "com.apple.Safari", pid: 999)
         XCTAssertEqual(controller.phase, .idle)

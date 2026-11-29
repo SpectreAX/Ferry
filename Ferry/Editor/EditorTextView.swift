@@ -771,7 +771,7 @@ final class EditorTextView: NSTextView {
     }
 
     @objc private func openLink(_ sender: NSMenuItem) {
-        (sender.representedObject as? URL).map { NSWorkspace.shared.open($0) }
+        if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
     }
 
     @objc private func copyLink(_ sender: NSMenuItem) {
