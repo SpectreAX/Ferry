@@ -7,7 +7,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKeys.stripMarkdownOnCopy) private var stripMarkdownOnCopy = false
     @AppStorage(SettingsKeys.hideMarkdownSyntaxShortcut) private var hideShortcutRaw = AppShortcut.defaultHideMarkdown.storageString
     @AppStorage(SettingsKeys.stripMarkdownOnCopyShortcut) private var stripShortcutRaw = AppShortcut.defaultStripMarkdownOnCopy.storageString
-    @State private var isTrusted = SystemPasteEnvironment.isTrusted
+    @State private var accessibility = AccessibilityStatus.current
     @State private var shortcutError: String?
     private let trustTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -59,32 +59,62 @@ struct SettingsView: View {
                 .pickerStyle(.radioGroup)
 
                 if copyMode == .oneCommandV {
-                    LabeledContent("Accessibility access") {
-                        if isTrusted {
-                            Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        } else {
-                            Button("Open Settings…") { SystemPasteEnvironment.openAccessibilitySettings() }
-                        }
-                    }
-                    if !isTrusted {
-                        LabeledContent {
-                            Button("Show Ferry.app") {
-                                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                            }
-                        } label: {
-                            Text("Turn on Ferry in the Accessibility list, or drag Ferry.app into it.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    accessibilityRows
                 }
             }
         }
         .formStyle(.grouped)
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
-        .onReceive(trustTimer) { _ in isTrusted = SystemPasteEnvironment.isTrusted }
+        .onAppear { accessibility = .current }
+        .onReceive(trustTimer) { _ in accessibility = .current }
+    }
+
+    /// One ⌘V's Accessibility access: granted; never granted; or granted once and lost (macOS revokes it when
+    /// Ferry is updated or re-signed, leaving an inert entry in the list that has to be removed and added again).
+    @ViewBuilder private var accessibilityRows: some View {
+        LabeledContent("Accessibility access") {
+            switch accessibility {
+            case .granted:
+                Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            case .lostAfterUpdate:
+                HStack(spacing: 10) {
+                    Label("Lost", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Button("Open Settings…") { SystemPasteEnvironment.openAccessibilitySettings() }
+                }
+            case .needsAccess:
+                Button("Open Settings…") { SystemPasteEnvironment.openAccessibilitySettings() }
+            }
+        }
+        switch accessibility {
+        case .granted:
+            EmptyView()
+        case .lostAfterUpdate:
+            LabeledContent {
+                showFerryButton
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Accessibility access was revoked (this can happen after updating or re-signing Ferry). One ⌘V is temporarily using Paste twice.")
+                    Text("In Privacy & Security › Accessibility, select the old Ferry entry and remove it with “−”, then add Ferry.app again.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        case .needsAccess:
+            LabeledContent {
+                showFerryButton
+            } label: {
+                Text("Turn on Ferry in the Accessibility list, or drag Ferry.app into it. Until granted, One ⌘V uses Paste twice.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var showFerryButton: some View {
+        Button("Show Ferry.app") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
     }
 
     private func shortcutRow(

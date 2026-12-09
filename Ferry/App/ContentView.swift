@@ -23,15 +23,16 @@ struct ContentView: View {
             }
             .animation(.easeOut(duration: 0.2), value: toast)
             .onChange(of: stripMarkdownOnCopy) { _, enabled in
-                showCopyToast(enabled ? "Copy ignores Markdown syntax" : "Copy keeps Markdown syntax")
+                showCopyToast(enabled ? "Copy ignores Markdown syntax" : "Copy keeps Markdown syntax",
+                              duration: EditorTextView.toastDuration)
             }
     }
 
-    private func showCopyToast(_ message: String) {
+    private func showCopyToast(_ message: String, duration: TimeInterval) {
         toast = message
         toastTask?.cancel()
         toastTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(duration))
             guard !Task.isCancelled else { return }
             toast = nil
         }

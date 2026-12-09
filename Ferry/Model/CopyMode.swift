@@ -7,6 +7,8 @@ enum SettingsKeys {
     static let editorFontSize = "editorFontSize"
     static let hideMarkdownSyntaxShortcut = "hideMarkdownSyntaxShortcut"
     static let stripMarkdownOnCopyShortcut = "stripMarkdownOnCopyShortcut"
+    /// Set once Ferry has seen Accessibility access granted, so a later loss can be told apart from never granted.
+    static let hadAccessibilityAccess = "hadAccessibilityAccess"
 }
 
 /// Editor and copy preferences (both off by default).

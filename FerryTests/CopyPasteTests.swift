@@ -18,7 +18,7 @@ final class CopyPasteTests: XCTestCase {
     func testCopyWritesStringHTMLAndFragment() throws {
         let editor = makeEditor(markdown: markdown, documentURL: docURL)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         let pasteboard = testPasteboard()
         XCTAssertTrue(editor.copySelection(to: pasteboard))
@@ -44,7 +44,7 @@ final class CopyPasteTests: XCTestCase {
     func testCopyWithoutImagesShowsNoToast() {
         let editor = makeEditor(markdown: "just text", documentURL: docURL)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         XCTAssertTrue(editor.copySelection(to: testPasteboard()))
         XCTAssertNil(toast)
@@ -96,7 +96,7 @@ final class CopyPasteTests: XCTestCase {
     func testImagesOnlySelectionCopiesJustTheImages() throws {
         let editor = makeEditor(markdown: "![shot](<assets/my shot.png>)", documentURL: docURL)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         let pasteboard = testPasteboard()
         editor.copySelection(to: pasteboard)
@@ -109,7 +109,7 @@ final class CopyPasteTests: XCTestCase {
     func testRepeatedImageIsAttachedOnce() throws {
         let editor = makeEditor(markdown: markdown + "\n" + markdown, documentURL: docURL)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         let pasteboard = testPasteboard()
         editor.copySelection(to: pasteboard)

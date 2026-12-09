@@ -13,7 +13,7 @@ final class EditorSyncAndImageTests: XCTestCase {
     // MARK: Sync
 
     private func editor(_ document: MarkdownDocument, fileURL: URL?) -> (MarkdownEditor.Coordinator, EditorTextView, NSScrollView) {
-        let coordinator = MarkdownEditor.Coordinator(MarkdownEditor(document: document, fileURL: fileURL, onCopyToast: { _ in }))
+        let coordinator = MarkdownEditor.Coordinator(MarkdownEditor(document: document, fileURL: fileURL, onCopyToast: { _, _ in }))
         let textView = EditorTextView.make()
         textView.documentURLProvider = { fileURL }
         textView.delegate = coordinator
@@ -32,7 +32,7 @@ final class EditorSyncAndImageTests: XCTestCase {
         let (coordinator, textView, scrollView) = editor(MarkdownDocument(markdown: "Old text that is fairly long"), fileURL: url)
         textView.setSelectedRange(NSRange(location: 20, length: 5))
 
-        coordinator.parent = MarkdownEditor(document: MarkdownDocument(markdown: "# New\nShort"), fileURL: url, onCopyToast: { _ in })
+        coordinator.parent = MarkdownEditor(document: MarkdownDocument(markdown: "# New\nShort"), fileURL: url, onCopyToast: { _, _ in })
         coordinator.syncFromDocument(textView, scrollView: scrollView)
         XCTAssertEqual(textView.string, "# New\nShort")
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 11, length: 0), "kept where it still fits")
@@ -57,7 +57,7 @@ final class EditorSyncAndImageTests: XCTestCase {
         let document = MarkdownDocument(markdown: "See ![](assets/a.png)")
         let (coordinator, textView, scrollView) = editor(document, fileURL: nil)
         XCTAssertTrue(imageAttachments(in: textView.textStorage!).isEmpty, "untitled: nowhere to look")
-        coordinator.parent = MarkdownEditor(document: document, fileURL: dir.appendingPathComponent("n.md"), onCopyToast: { _ in })
+        coordinator.parent = MarkdownEditor(document: document, fileURL: dir.appendingPathComponent("n.md"), onCopyToast: { _, _ in })
         coordinator.syncFromDocument(textView, scrollView: scrollView)
         XCTAssertEqual(imageAttachments(in: textView.textStorage!).count, 1)
     }

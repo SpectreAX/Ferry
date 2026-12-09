@@ -28,7 +28,7 @@ final class TwoStepClipboardTests: XCTestCase {
     func testFirstPasteGetsImagesThenClipboardSwitchesToText() {
         let editor = makeEditor(markdown: markdown, documentURL: docURL, copyMode: .twoPastes)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         let pasteboard = testPasteboard()
         XCTAssertTrue(editor.copySelection(to: pasteboard))
@@ -68,7 +68,7 @@ final class TwoStepClipboardTests: XCTestCase {
     func testImagesOnlySelectionNeverSwitches() {
         let editor = makeEditor(markdown: "![shot](<assets/my shot.png>)", documentURL: docURL, copyMode: .twoPastes)
         var toast: String?
-        editor.onCopyToast = { toast = $0 }
+        editor.onCopyToast = { text, _ in toast = text }
         editor.selectAll(nil)
         let pasteboard = testPasteboard()
         editor.copySelection(to: pasteboard)

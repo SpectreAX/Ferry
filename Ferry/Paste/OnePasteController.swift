@@ -7,7 +7,13 @@ import AppKit
 final class OnePasteController {
     typealias Phase = OnePasteMachine.Phase
 
-    static let shared = OnePasteController(environment: SystemPasteEnvironment(), followsSettings: true)
+    static let shared: OnePasteController = {
+        let controller = OnePasteController(environment: SystemPasteEnvironment(), followsSettings: true)
+        controller.onArmed = { _ = AccessibilityStatus.evaluate(isTrusted: true) } // armed, so access is granted
+        return controller
+    }()
+    /// Called after each successful arm (the app records that Accessibility access is granted).
+    var onArmed: (() -> Void)?
 
     /// Failure guards per waiting phase. They only decide failure; success always needs evidence.
     var guardTimeouts: [Phase: TimeInterval] = [.imagesOffered: 2, .imagesRequested: 5, .textOffered: 2, .textRequested: 4]
@@ -92,6 +98,7 @@ final class OnePasteController {
         self.fallback = fallback
         writeFallback()
         apply(machine.handle(.armed(imageCount: payload.images.count)))
+        onArmed?()
         return true
     }
 

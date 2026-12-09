@@ -546,6 +546,69 @@ final class OnePasteControllerTests: XCTestCase {
         assertHandedBack()
     }
 
+    // MARK: Without Accessibility access
+
+    func testAccessibilityStatusTellsNeverGrantedFromLost() {
+        let suite = "ferry.test.access.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        XCTAssertEqual(AccessibilityStatus.evaluate(isTrusted: false, defaults: defaults), .needsAccess)
+        XCTAssertEqual(AccessibilityStatus.evaluate(isTrusted: true, defaults: defaults), .granted)
+        XCTAssertTrue(defaults.bool(forKey: SettingsKeys.hadAccessibilityAccess))
+        XCTAssertEqual(AccessibilityStatus.evaluate(isTrusted: false, defaults: defaults), .lostAfterUpdate)
+        XCTAssertEqual(AccessibilityStatus.evaluate(isTrusted: true, defaults: defaults), .granted)
+    }
+
+    func testArmingReportsAccessGranted() {
+        var armed = 0
+        controller.onArmed = { armed += 1 }
+        arm(payload())
+        XCTAssertEqual(armed, 1)
+        env.trusted = false
+        XCTAssertFalse(controller.arm(payload()) { _ in })
+        XCTAssertEqual(armed, 1, "a failed arm says nothing about access")
+    }
+
+    func testOneCommandVWithoutAccessFallsBackToPasteTwice() throws {
+        try assertPasteTwiceFallback(.lostAfterUpdate, toast: "Accessibility permission lost (Ferry › Settings). Paste twice: 1 image, then text.")
+    }
+
+    func testOneCommandVNeverGrantedFallsBackToPasteTwice() throws {
+        try assertPasteTwiceFallback(.needsAccess, toast: "One ⌘V needs Accessibility access (Ferry › Settings). Paste twice: 1 image, then text.")
+    }
+
+    private func assertPasteTwiceFallback(_ status: AccessibilityStatus, toast expected: String,
+                                          file: StaticString = #filePath, line: UInt = #line) throws {
+        let dir = try makeTempDirectory(self, name: "note")
+        let image = try writePNG(at: dir.appendingPathComponent("assets/shot.png"))
+        let editor = makeEditor(markdown: "Look\n![shot](assets/shot.png)\nEnd", documentURL: dir.appendingPathComponent("note.md"),
+                                copyMode: .oneCommandV)
+        env.trusted = false
+        editor.onePasteController = { self.controller }
+        editor.accessibilityStatus = { status }
+        var toast: (text: String, duration: TimeInterval)?
+        editor.onCopyToast = { toast = ($0, $1) }
+        editor.selectAll(nil)
+        let pasteboard = testPasteboard()
+
+        XCTAssertTrue(editor.copySelection(to: pasteboard), file: file, line: line)
+        XCTAssertEqual(controller.phase, .idle, file: file, line: line)
+        XCTAssertEqual(toast?.text, expected, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(toast?.duration ?? 0, 4.0, "a warning stays long enough to read", file: file, line: line)
+
+        // Step 1: only the image file (no `.md` attachment, no text).
+        XCTAssertNil(pasteboard.string(forType: .string), file: file, line: line)
+        XCTAssertNotNil(pasteboard.data(forType: FerryPasteboard.fragmentType), file: file, line: line)
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        XCTAssertEqual(files.map(\.path), [image.path], file: file, line: line)
+
+        // Step 2, once the images were read: the text with a placeholder.
+        XCTAssertTrue(waitUntil { pasteboard.string(forType: .string) != nil }, file: file, line: line)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Look\n[Image 1: shot]\nEnd", file: file, line: line)
+        XCTAssertNil(pasteboard.availableType(from: [.fileURL]), file: file, line: line)
+        XCTAssertNotNil(pasteboard.data(forType: FerryPasteboard.fragmentType), file: file, line: line)
+    }
+
     func testOnlyMixedSelectionsUseOneCommandV() {
         XCTAssertNil(OnePastePayload(fragment: Fragment(segments: [.init(text: "only text")])))
         XCTAssertNil(OnePastePayload(fragment: Fragment(segments: [.init(image: .init(path: images[0].path, alt: ""))])))

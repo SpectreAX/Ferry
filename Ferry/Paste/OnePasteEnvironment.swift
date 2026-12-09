@@ -1,5 +1,26 @@
 import AppKit
 
+/// Whether One ⌘V can work, and if not, why: never granted, or granted once and since revoked. macOS drops the
+/// grant when Ferry is updated or re-signed (the Accessibility list still shows the old entry, now inert).
+enum AccessibilityStatus: Equatable {
+    case granted
+    case needsAccess
+    case lostAfterUpdate
+
+    /// Remembers a grant, so a later loss reads as `.lostAfterUpdate`.
+    static func evaluate(isTrusted: Bool, defaults: UserDefaults = .standard) -> AccessibilityStatus {
+        if isTrusted {
+            if !defaults.bool(forKey: SettingsKeys.hadAccessibilityAccess) {
+                defaults.set(true, forKey: SettingsKeys.hadAccessibilityAccess)
+            }
+            return .granted
+        }
+        return defaults.bool(forKey: SettingsKeys.hadAccessibilityAccess) ? .lostAfterUpdate : .needsAccess
+    }
+
+    static var current: AccessibilityStatus { evaluate(isTrusted: SystemPasteEnvironment.isTrusted) }
+}
+
 /// Everything One ⌘V needs from the system, behind a protocol so tests can drive the controller with fakes.
 protocol OnePasteEnvironment: AnyObject {
     var pasteboard: NSPasteboard { get }

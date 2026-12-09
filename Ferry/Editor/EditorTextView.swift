@@ -3,8 +3,13 @@ import QuickLookUI
 
 /// The Markdown editor view (TextKit 1). ⌘C/⌘X are "Copy for AI"; paste/drop import images into `assets/`.
 final class EditorTextView: NSTextView {
-    /// Called after a copy that included images, with the toast message to show.
-    var onCopyToast: ((String) -> Void)?
+    /// Called after a copy that included images, with the toast message to show and how long to show it.
+    var onCopyToast: ((String, TimeInterval) -> Void)?
+    /// Whether One ⌘V has Accessibility access, and if not why (tests set it directly).
+    var accessibilityStatus: () -> AccessibilityStatus = { .current }
+    /// How long a toast stays: long enough to read a one-word confirmation, or a warning with a way out.
+    static let toastDuration: TimeInterval = 1.5
+    static let warningToastDuration: TimeInterval = 4.5
     /// Overrides the document location (tests). Defaults to the window's NSDocument file URL.
     var documentURLProvider: (() -> URL?)?
     /// The document this editor belongs to (a tab). Several tabs share one window, so the window can't tell.
@@ -243,27 +248,35 @@ final class EditorTextView: NSTextView {
                 FerryPasteboard.writeForAI(fragment, to: pasteboard, attachmentsDirectory: directory, documentName: name, stripMarkdown: strip)
             }
             if armed {
-                onCopyToast?("Copied text + \(imagesLabel(payload.images.count)): one ⌘V pastes both")
+                toast("Copied text + \(imagesLabel(payload.images.count)): one ⌘V pastes both")
                 return true
             }
-            // No Accessibility permission: copy as attachments and say why.
+            // No Accessibility access: Paste twice instead, the closest to one ⌘V (not a `.md` attachment, which
+            // reads as if the document or its images had gone wrong), and say why for long enough to read it.
             onePasteController().standDown()
-            FerryPasteboard.writeForAI(fragment, to: pasteboard, attachmentsDirectory: directory, documentName: name, stripMarkdown: strip)
-            onCopyToast?("One ⌘V needs Accessibility access (Ferry › Settings). Copied as attachments.")
+            let count = twoStepClipboard.write(fragment, to: pasteboard, stripMarkdown: strip)
+            guard count > 0 else { // the images couldn't be offered after all
+                FerryPasteboard.writeForAI(fragment, to: pasteboard, attachmentsDirectory: directory, documentName: name, stripMarkdown: strip)
+                return true
+            }
+            let reason = accessibilityStatus() == .lostAfterUpdate
+                ? "Accessibility permission lost (Ferry › Settings)."
+                : "One ⌘V needs Accessibility access (Ferry › Settings)."
+            toast("\(reason) Paste twice: \(imagesLabel(count)), then text.", duration: Self.warningToastDuration)
             return true
         }
         onePasteController().standDown() // this copy replaces any armed One ⌘V copy
         if copyMode() == .twoPastes {
             let count = twoStepClipboard.write(fragment, to: pasteboard, stripMarkdown: strip)
             if count > 0 {
-                onCopyToast?(hasText ? "Paste twice: \(imagesLabel(count)), then text" : "Copied \(imagesLabel(count))")
+                toast(hasText ? "Paste twice: \(imagesLabel(count)), then text" : "Copied \(imagesLabel(count))")
                 return true
             }
         }
         let attached = FerryPasteboard.writeForAI(fragment, to: pasteboard, attachmentsDirectory: clipboardAttachmentsDirectory,
                                                   documentName: attachmentName(), stripMarkdown: strip)
         if attached > 0 {
-            onCopyToast?(hasText ? "Copied text + \(imagesLabel(attached))" : "Copied \(imagesLabel(attached))")
+            toast(hasText ? "Copied text + \(imagesLabel(attached))" : "Copied \(imagesLabel(attached))")
         }
         return true
     }
@@ -273,6 +286,10 @@ final class EditorTextView: NSTextView {
         let base = documentURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
         let isWholeDocument = selectedRange().length == (textStorage?.length ?? 0)
         return isWholeDocument ? base : "\(base) (excerpt)"
+    }
+
+    private func toast(_ text: String, duration: TimeInterval = EditorTextView.toastDuration) {
+        onCopyToast?(text, duration)
     }
 
     private func imagesLabel(_ count: Int) -> String {

@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// one window. Only a launch with nothing to open gets a blank document.
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isTesting else { return }
+        _ = AccessibilityStatus.current // records a grant now, so losing it after an update is recognised
         DispatchQueue.main.async {
             if NSDocumentController.shared.documents.isEmpty { NSDocumentController.shared.newDocument(nil) }
         }

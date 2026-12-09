@@ -9,7 +9,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var owner: NSDocument? = nil
     var hideMarkdownSyntax = false
     var fontSize = Double(EditorStyle.defaultFontSize)
-    let onCopyToast: (String) -> Void
+    let onCopyToast: (String, TimeInterval) -> Void
     @Environment(\.undoManager) private var undoManager
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
